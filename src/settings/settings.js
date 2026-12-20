@@ -27,6 +27,8 @@ export const defaults = {
   "shortcutReadCurrent": "Digit3/Numpad0",
   "shortcutAutoRead": "Space",
   "shortcutStop": "Escape",
+  "readOnSelect": false,
+  "readOnWord": false,
   "useWindowsTTS": false,
   "splitSpeech": true,
   "winVoice": 5,
@@ -200,6 +202,13 @@ export function shortcutAction(event, values) {
 
 
 const speechSwitches = ['useWindowsTTS', 'useVITS', 'useHuoshTTS'];
+export const speechEnabled = settings => speechSwitches.some(key => settings[key]);
+
+export function settingPatch(key, value) {
+  if (!speechSwitches.includes(key) || !value) return { [key]: value };
+  return { ...Object.fromEntries(speechSwitches.filter(other => other !== key).map(other => [other, false])), [key]: true };
+}
+
 const ankiAudioKeys = ['ankiWordAudio', 'ankiSentenceAudio'];
 // Read only while upgrading. These keys are never part of the current schema.
 export const retiredSettingKeys = [...ankiAudioKeys, 'ankiTranslationService'];
@@ -349,6 +358,8 @@ function normalizeSettings(saved = {}) {
     catch { /* Invalid legacy values keep the night default. */ }
   }
   if (speechSwitches.filter(key => result[key]).length > 1) speechSwitches.forEach(key => { result[key] = false; });
+  // Before the two click preferences existed, enabling a voice also read each selection.
+  if (saved.readOnSelect === undefined) result.readOnSelect = speechEnabled(result);
   for (const key of ankiAudioKeys) {
     if (saved[key + 'Service'] === undefined && (saved[key] === true || saved[key] === 'true')) result[key + 'Service'] = result.useVITS ? 'vits' : result.useHuoshTTS ? 'huosh' : 'none';
   }
@@ -405,7 +416,7 @@ export function createSettingsStore(platform, { siteURL = platform.siteURL ?? gl
     // The legacy global switch never authorizes a website.
     patch = { ...patch, pluginSwitch: siteEnabled };
     const enabled = speechSwitches.find(key => patch[key] === true);
-    if (enabled) patch = { ...Object.fromEntries(speechSwitches.map(key => [key, false])), ...patch };
+    if (enabled) patch = { ...settingPatch(enabled, true), ...patch };
     const next = normalizeSettings({ ...values, ...patch });
     const changed = Object.fromEntries(Object.keys(next).filter(key => !sameValue(next[key], values[key])).map(key => [key, next[key]]));
     values = next;
@@ -437,6 +448,7 @@ export function createSettingsStore(platform, { siteURL = platform.siteURL ?? gl
       // Persist migrated choices once so later reader voice changes cannot
       // change a user's independent Anki audio service on the next startup.
       const migrated = Object.fromEntries(ankiAudioKeys.filter(key => saved[key + 'Service'] === undefined && saved[key] !== undefined).map(key => [key + 'Service', values[key + 'Service']]));
+      if (saved.readOnSelect === undefined && values.readOnSelect) migrated.readOnSelect = true;
       for (const [key, previous] of Object.entries(legacyAnkiTemplates)) {
         if (previous.includes(saved[key]) && saved[key] !== values[key]) migrated[key] = values[key];
       }
@@ -462,9 +474,9 @@ export function createSettingsStore(platform, { siteURL = platform.siteURL ?? gl
         return;
       }
       if (key === 'ankiTranslationServices') normalized = values.translationOrder.filter(service => normalized.includes(service));
-      const patch = speechSwitches.includes(key) && normalized
-        ? { ...Object.fromEntries(speechSwitches.filter(other => other !== key).map(other => [other, false])), [key]: true }
-        : { [key]: normalized };
+      const patch = settingPatch(key, normalized);
+      // A first service choice must not look like a legacy opt-in on reload.
+      if (speechSwitches.includes(key)) patch.readOnSelect = values.readOnSelect;
       validateShortcuts({ ...values, ...patch });
       if (Object.entries(patch).every(([name, next]) => sameValue(values[name], next))) return;
       await platform.setSettings(patch);

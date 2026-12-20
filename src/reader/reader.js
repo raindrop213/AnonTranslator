@@ -1,6 +1,6 @@
 import { readingViewport, topDocument } from './geometry.js';
 import { cleanParagraph, wrapSentences, unwrapSentences, sentenceGroups, sentenceElement, textAtPoint } from './text.js';
-import { colorsFor, speechSwitches, shortcutAction, serviceOrder } from '../settings/settings.js';
+import { colorsFor, speechEnabled, speechSwitches, shortcutAction, serviceOrder } from '../settings/settings.js';
 import { createSpeaker } from '../services/speech.js';
 import { providerNames } from '../services/translate.js';
 import { aiSettings } from '../services/ai.js';
@@ -104,7 +104,7 @@ function createReader(platform, store, doc = document) {
   const editable = 'input,textarea,select,button,a,[contenteditable]:not([contenteditable="false"]),[data-at-ui]';
   let paragraph = null, selectedSentence = null, mode = 'paragraph';
   let hoveredSentence = null, spokenSentence = null, translation = null;
-  let auto = false, generation = 0, timer, destroyed = false;
+  let auto = false, readingSelection = false, generation = 0, timer, destroyed = false;
   const styleProperties = ['--at-sentence-color', '--at-word-opacity'];
   const previousStyle = styleProperties.map(name => [name, doc.documentElement.style.getPropertyValue(name), doc.documentElement.style.getPropertyPriority(name)]);
   const listeners = [];
@@ -128,7 +128,10 @@ function createReader(platform, store, doc = document) {
   const notice = createReadingNotice(doc);
   const settings = () => store.values;
   const show = text => { if (!destroyed) notice.show(text); };
-  const words = createWordReader(platform, settings, doc, { show, onEscape: () => resetSelection() });
+  const words = createWordReader(platform, settings, doc, {
+    show, onEscape: () => resetSelection(),
+    onInteract() { clearHoverSentence(); stop(); }
+  });
   const valid = element => element?.isConnected && !element.matches('.at-sentence,.at-word,[data-at-word]') && !element.closest(editable) && !element.closest('.at-translation') && !element.querySelector('img') && cleanParagraph(element, settings()).text.trim();
   const paragraphAt = event => {
     let element = event.target.closest?.(paragraphSelector);
@@ -156,7 +159,10 @@ function createReader(platform, store, doc = document) {
   const clearSelectedSentence = () => { markSentence(selectedSentence, 'at-sentence-selected', false); selectedSentence = null; };
   const removeTranslation = () => { translation?.remove(); translation = null; };
   const clearSpeechMark = () => { markSentence(spokenSentence, 'at-sentence-speaking', false); spokenSentence = null; };
-  const stop = () => { auto = false; generation++; clearTimeout(timer); speaker.stop(); clearSpeechMark(); };
+  const stop = () => {
+    auto = readingSelection = false; generation++; clearTimeout(timer);
+    speaker.stop(); words.stopVoice(); clearSpeechMark();
+  };
   const resetSelection = () => {
     stop(); cancelTranslation(); removeTranslation();
     words.clear();
@@ -167,13 +173,16 @@ function createReader(platform, store, doc = document) {
   };
   const groups = element => { wrapSentences(element, settings()); return sentenceGroups(element); };
   const targetElement = () => mode === 'sentence' && selectedSentence ? sentenceElement(selectedSentence) : paragraph;
-  const read = async () => {
-    const s = settings(), text = cleanParagraph(targetElement(), s), run = generation;
+  const read = async (explicitRead = false) => {
+    const s = settings(), hasVoice = speechEnabled(s);
+    if (explicitRead && !hasVoice) throw new Error('请先在「语音」中启用一个朗读服务');
+    const text = cleanParagraph(targetElement(), s), run = generation;
     const copying = s.copy ? platform.copy(s.ignoreFurigana ? text.text : text.furigana).then(() => {
       if (run === generation && settings().pluginSwitch && s.showCopyContent) show(s.ignoreFurigana ? text.text : text.furigana);
     }).catch(error => show(`复制失败: ${error.message}`)) : Promise.resolve();
     const speak = async () => {
-      if (!speechSwitches.some(key => s[key])) return;
+      if (!hasVoice || (!explicitRead && !s.readOnSelect)) return;
+      readingSelection = !explicitRead;
       const sentences = mode === 'paragraph' && s.splitSpeech ? groups(paragraph) : [];
       const parts = sentences.length ? sentences : [selectedSentence];
       for (const group of parts) {
@@ -188,7 +197,7 @@ function createReader(platform, store, doc = document) {
       if (run === generation) clearSpeechMark();
     };
     try { await Promise.all([copying, speak()]); }
-    finally { if (run === generation) clearSpeechMark(); }
+    finally { if (run === generation) { readingSelection = false; clearSpeechMark(); } }
   };
   const translate = (includeAI = true) => {
     removeTranslation();
@@ -258,10 +267,12 @@ function createReader(platform, store, doc = document) {
     }
     return true;
   };
-  const act = (element, group = null) => {
-    stop(); select(element, group);
+  const readOnce = (explicitRead = false) => {
     const run = generation;
-    read().catch(error => { if (run === generation) show(error.message); });
+    read(explicitRead).catch(error => { if (run === generation) show(error.message); });
+  };
+  const act = (element, group = null) => {
+    stop(); select(element, group); readOnce();
   };
   const beginAuto = () => {
     if (!valid(paragraph)) return;
@@ -270,7 +281,7 @@ function createReader(platform, store, doc = document) {
     const step = async () => {
       if (!auto || generation !== run) return;
       if (!valid(paragraph)) { stop(); return; }
-      try { await read(); }
+      try { await read(true); }
       catch (error) { if (generation === run) { stop(); show(error.message); } return; }
       if (!auto || generation !== run) return;
       timer = setTimeout(() => {
@@ -293,7 +304,7 @@ function createReader(platform, store, doc = document) {
     if (!settings().pluginSwitch || event.target.closest?.(editable + ',.at-translation')) return;
     const token = event.target.closest?.('.at-word');
     if (token && !textAtPoint(token, event.clientX, event.clientY)) return;
-    if (words.handleClick(event)) { clearHoverSentence(); stop(); event.preventDefault(); event.stopPropagation(); return; }
+    if (words.handleClick(event)) { event.preventDefault(); event.stopPropagation(); return; }
     // Active text is now a dictionary surface; only unselected text activates reading.
     if (event.target.closest?.('.at-sentence-selected,.at-paragraph-selected,.at-paragraph-block-selected')) return;
     const image = event.target.closest?.('img,svg image');
@@ -349,13 +360,10 @@ function createReader(platform, store, doc = document) {
     event.stopPropagation();
     if (event.repeat) return;
     if (action === 'autoRead') { if (auto) stop(); else beginAuto(); }
-    else if (action === 'readCurrent') act(paragraph, mode === 'sentence' ? selectedSentence : null);
     else {
       stop();
-      if (move(action.endsWith('Sentence') ? 'sentence' : 'paragraph', action.startsWith('next') ? 1 : -1)) {
-        const run = generation;
-        read().catch(error => { if (run === generation) show(error.message); });
-      }
+      if (action === 'readCurrent') readOnce(true);
+      else if (move(action.endsWith('Sentence') ? 'sentence' : 'paragraph', action.startsWith('next') ? 1 : -1)) readOnce();
     }
   });
   const applySettings = (s, patch = {}) => {
@@ -380,7 +388,8 @@ function createReader(platform, store, doc = document) {
         if (row) translation.append(row);
       }
     }
-    if (['splitSpeech', ...speechSwitches, 'huoshVoice'].some(key => key in patch)) stop();
+    if ((readingSelection && patch.readOnSelect === false) || ['splitSpeech', ...speechSwitches, 'huoshVoice', 'winVoice', 'vitsVoice'].some(key => key in patch)) stop();
+    if (patch.readOnWord === false) words.stopVoice();
     if ('huoshRate' in patch && s.useHuoshTTS) speaker.setPlaybackRate(s.huoshRate);
     if (!s.pluginSwitch) {
       resetSelection();

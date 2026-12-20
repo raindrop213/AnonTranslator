@@ -105,11 +105,16 @@ export function createSpeaker(platform = {}) {
         const response = await platform.send({ action: settings.useHuoshTTS ? 'huosh_audio' : 'vits_audio', text, settings });
         await play(response, name, current);
       } else if (settings.useWindowsTTS) {
-        if (!window.speechSynthesis) throw new Error('浏览器不支持系统语音');
+        if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== 'function') throw new Error('浏览器不支持系统语音');
         await new Promise((resolve, reject) => {
           settle = resolve;
           const utterance = new SpeechSynthesisUtterance(text);
-          utterance.voice = window.speechSynthesis.getVoices()[settings.winVoice] || null;
+          const voices = window.speechSynthesis.getVoices();
+          utterance.voice = voices[settings.winVoice] || null;
+          if (!utterance.voice && /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) {
+            utterance.lang = 'ja-JP';
+            utterance.voice = voices.find(voice => /^ja(?:-|$)/i.test(voice.lang)) || null;
+          }
           utterance.rate = settings.rate; utterance.pitch = settings.pitch;
           utterance.onend = resolve;
           utterance.onerror = event => ['canceled', 'interrupted'].includes(event.error) ? resolve() : reject(new Error(`系统语音: ${event.error}`));

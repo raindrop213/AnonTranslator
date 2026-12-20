@@ -8,7 +8,7 @@ import { renderDictionaryDocument, setDictionaryAppearance } from './dictionary-
 import { createSpeaker } from '../services/speech.js';
 import { createAnkiWorkspace, ankiWorkspaceCSS } from './anki-workspace.js';
 import { captureRegion } from './screenshot-region.js';
-import { defaults, serviceOrder } from '../settings/settings.js';
+import { defaults, serviceOrder, speechEnabled } from '../settings/settings.js';
 import { aiSettings } from '../services/ai.js';
 
 const names = { weblio: 'Weblio', moji: 'MOJi' };
@@ -42,7 +42,7 @@ const popupCSS = `
   @media(pointer:coarse){.icon{width:36px;min-width:36px;height:36px}.query-row{grid-auto-columns:36px}input{height:36px}.tabs{height:32px}.tabs button{height:32px}}
 `;
 
-export function createDictionaryPopup(platform, getSettings, sourceDoc, { show = () => {}, onRange = () => {}, onEscape = () => {} } = {}) {
+export function createDictionaryPopup(platform, getSettings, sourceDoc, { show = () => {}, onRange = () => {}, onEscape = () => {}, onInteract = () => {} } = {}) {
   const doc = topDocument(sourceDoc), win = doc.defaultView;
   const wordSpeaker = createSpeaker(platform);
   const host = doc.createElement('div'); host.setAttribute('data-at-ui', ''); host.setAttribute('data-at-dictionary-popup', ''); host.hidden = true;
@@ -117,7 +117,7 @@ export function createDictionaryPopup(platform, getSettings, sourceDoc, { show =
   }
   tabRow.append(source); workspace.dictionaryPane.append(row, tabRow, ...Object.values(panels));
   popup.append(background, workspace.element, resize); root.append(popup); doc.documentElement.append(host);
-  let active = serviceOrder(getSettings(), 'dictionaryOrder')[0], tabOrder = '', generation = 0, timer = null, composing = false, selected = null, destroyed = false, utterance = null;
+  let active = serviceOrder(getSettings(), 'dictionaryOrder')[0], tabOrder = '', generation = 0, timer = null, composing = false, selected = null, destroyed = false;
   let drag = null, placement = null, popupAnchor = null, writingMode = 'horizontal-tb', sizeOverride = null, currentWord = '', ankiContext = null, ankiVisible = false, ankiContextAIConfiguration = '';
   const aiConfiguration = () => {
     const settings = getSettings();
@@ -294,27 +294,22 @@ export function createDictionaryPopup(platform, getSettings, sourceDoc, { show =
   let speechJob = null;
   const stopVoice = () => {
     if (speechJob) { speechJob = null; wordSpeaker.stop(); }
-    if (utterance) { win.speechSynthesis?.cancel(); utterance = null; }
   };
+  function speak(text, settings) {
+    const job = {}; speechJob = job;
+    void wordSpeaker.speak(text, settings).catch(error => { if (speechJob === job) show(`朗读失败：${error.message}`); })
+      .finally(() => { if (speechJob === job) speechJob = null; });
+  }
   function playText(value, kind = 'word') {
     const text = String(value || '').trim(); if (!text) return;
-    let settings = getSettings();
-    if (settings.ankiEnabled) {
-      const service = settings[kind === 'sentence' ? 'ankiSentenceAudioService' : 'ankiWordAudioService'];
-      settings = { ...settings, useVITS: service === 'vits', useHuoshTTS: service === 'huosh', useWindowsTTS: false };
-    }
-    if (settings.useVITS || settings.useHuoshTTS || settings.useWindowsTTS) {
-      stopVoice(); const job = {}; speechJob = job;
-      void wordSpeaker.speak(text, settings).catch(error => { if (speechJob === job) show(`朗读失败：${error.message}`); })
-        .finally(() => { if (speechJob === job) speechJob = null; }); return;
-    }
-    if (!win.speechSynthesis || !win.SpeechSynthesisUtterance) { show('浏览器不支持系统语音'); return; }
-    stopVoice(); utterance = new win.SpeechSynthesisUtterance(text); utterance.lang = 'ja-JP';
-    utterance.voice = win.speechSynthesis.getVoices().find(voice => /^ja(?:-|$)/i.test(voice.lang)) || null;
-    const spoken = utterance;
-    utterance.onend = () => { if (utterance === spoken) utterance = null; };
-    utterance.onerror = event => { if (utterance !== spoken) return; utterance = null; if (!['canceled', 'interrupted'].includes(event.error)) show('朗读失败：' + event.error); };
-    win.speechSynthesis.speak(utterance);
+    onInteract();
+    const settings = getSettings();
+    const service = settings.ankiEnabled && settings[kind === 'sentence' ? 'ankiSentenceAudioService' : 'ankiWordAudioService'];
+    // The preview buttons can audition Anki audio. Ordinary word clicks always use the reader voice.
+    if (service === 'vits' || service === 'huosh') {
+      speak(text, { ...settings, useVITS: service === 'vits', useHuoshTTS: service === 'huosh', useWindowsTTS: false });
+    } else if (speechEnabled(settings)) speak(text, settings);
+    else show('请先在「语音」中启用一个朗读服务');
   }
   voice.addEventListener('click', () => getSettings().ankiEnabled ? workspace.playWord() : playText(query.value));
   sentenceVoice.addEventListener('click', () => getSettings().ankiEnabled ? workspace.playSentence() : playText(ankiContext?.sentence, 'sentence'));
@@ -366,8 +361,9 @@ export function createDictionaryPopup(platform, getSettings, sourceDoc, { show =
     open(tokens, index, text, anchor, point, context = {}) {
       if (destroyed || !tokens[index]) return;
       if (view.kind !== 'closed' && selected?.tokens === tokens && index >= selected.start && index <= selected.end) { close(); return; }
-      const token = tokens[index];
-      query.value = getSettings().dictionaryBaseForm && token.base && token.base !== '*' ? token.base : token.surface;
+      const token = tokens[index], settings = getSettings();
+      if (settings.readOnWord && speechEnabled(settings)) speak(token.surface, settings);
+      query.value = settings.dictionaryBaseForm && token.base && token.base !== '*' ? token.base : token.surface;
       refreshAppearance();
       applyMode(getSettings().dictionaryPopupMode);
       selected = { tokens, start: index, end: index, text };
@@ -380,7 +376,7 @@ export function createDictionaryPopup(platform, getSettings, sourceDoc, { show =
       if (getSettings().ankiEnabled && ankiVisible) workspace.open({ ...ankiContext, word: query.value });
       updateNext(); onRange([index, index]); switchTab(active); position(); void lookup(query.value);
     },
-    close,
+    close, stopVoice,
     clearSource() {
       // Re-tokenizing releases only the source association of an independent
       // editing session. Explicit close() always closes the whole session.

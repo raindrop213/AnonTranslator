@@ -1,6 +1,5 @@
-import { wordColorFor } from '../settings/settings.js';
+import { shortcutAction, wordColorFor } from '../settings/settings.js';
 import { createDictionaryPopup } from './dictionary-popup.js';
-import { sentenceGroups } from './text.js';
 import { providerNames } from '../services/translate.js';
 
 import { hiragana, readingParts } from './word-reading.js';
@@ -29,6 +28,23 @@ export function collectWordText(paragraph, group = null) {
   roots.forEach(visit); return { text, entries };
 }
 
+export function wordExample({ paragraph, group, text }, token) {
+  // Token offsets already refer to the active sentence or the entire active paragraph.
+  const sentenceOffset = text.length - text.trimStart().length;
+  const sibling = group?.fragments.at(-1)?.nextElementSibling;
+  const translationBox = group
+    ? (sibling?.matches('.at-sentence-translation') ? sibling : null)
+    : paragraph.querySelector(':scope > .at-paragraph-translation');
+  const translationSources = {};
+  for (const row of translationBox?.querySelectorAll('.at-translation-row[data-translated="true"]') || []) {
+    if (providerNames.includes(row.dataset.provider) && row.textContent.trim()) translationSources[row.dataset.provider] = row.textContent;
+  }
+  return {
+    sentence: text.trim(), selectedText: token.surface, sentenceOffset,
+    sentenceRange: [token.start - sentenceOffset, token.end - sentenceOffset], translationSources
+  };
+}
+
 function appendTextWithReading(doc, span, token, begin, end, furigana) {
   if (!furigana) { span.textContent = token.surface.slice(begin, end); return; }
   for (const part of readingParts(token.surface, token.reading)) {
@@ -44,13 +60,15 @@ function appendTextWithReading(doc, span, token, begin, end, furigana) {
   }
 }
 
-export function createWordReader(platform, getSettings, doc = document, { show = () => {}, onEscape = () => {} } = {}) {
+export function createWordReader(platform, getSettings, doc = document, { show = () => {}, onEscape = () => {}, onInteract = () => {} } = {}) {
   let generation = 0, destroyed = false, current = null, wordSheet = null;
   const records = [], annotations = [], spans = [];
   const style = doc.createElement('style'); style.setAttribute('data-at-ui', ''); style.textContent = wordCSS;
   try { wordSheet = new doc.defaultView.CSSStyleSheet(); wordSheet.replaceSync(wordCSS); doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, wordSheet]; }
   catch { doc.documentElement.append(style); }
-  const popup = createDictionaryPopup(platform, getSettings, doc, { show, onEscape, onRange(range) { spans.forEach(span => span.classList.toggle('at-word-active', !!range && Number(span.dataset.atWord) >= range[0] && Number(span.dataset.atWord) <= range[1])); } });
+  const popup = createDictionaryPopup(platform, getSettings, doc, { show, onEscape, onInteract,
+    onRange(range) { spans.forEach(span => span.classList.toggle('at-word-active', !!range && Number(span.dataset.atWord) >= range[0] && Number(span.dataset.atWord) <= range[1])); }
+  });
   function clear() {
     generation++;
     if (getSettings().pluginSwitch === false || getSettings().dictionaryEnabled === false) popup.close();
@@ -127,39 +145,25 @@ export function createWordReader(platform, getSettings, doc = document, { show =
   function handleClick(event) {
     const span = event.target?.closest?.('.at-word');
     if (!span || !spans.includes(span) || !current || !getSettings().dictionaryEnabled) return false;
+    onInteract();
     const index = Number(span.dataset.atWord), token = current.tokens[index];
     if (token?.pos !== '記号') {
-      const groups = sentenceGroups(current.paragraph);
-      const group = current.group || groups.find(group => group.index === Number(span.closest('.at-sentence')?.dataset.atSentence));
-      let sentence = group ? collectWordText(current.paragraph, group).text : current.text, offset = 0;
-      if (!current.group && group) {
-        for (let position = current.text.indexOf(sentence); position >= 0; position = current.text.indexOf(sentence, position + 1)) {
-          if (position <= token.start && position + sentence.length >= token.end) { offset = position; break; }
-        }
-      }
-      offset += sentence.length - sentence.trimStart().length; sentence = sentence.trim();
-      let sentenceRange = [token.start - offset, token.end - offset];
-      if (sentence.slice(...sentenceRange) !== token.surface) {
-        const start = sentence.indexOf(token.surface); sentenceRange = start < 0 ? null : [start, start + token.surface.length];
-      }
-      const translated = group?.fragments.at(-1)?.nextElementSibling;
-      const translationBox = translated?.matches('.at-sentence-translation') ? translated : groups.length === 1 ? current.paragraph.querySelector('.at-paragraph-translation') : null;
-      const translationRows = [...(translationBox?.querySelectorAll('.at-translation-row[data-translated="true"]') || [])].filter(row => row.textContent.trim());
-      const translationSources = Object.fromEntries(translationRows.filter(row => providerNames.includes(row.dataset.provider)).map(row => [row.dataset.provider, row.textContent]));
       popup.open(current.tokens, index, current.text, span, { x: event.clientX, y: event.clientY }, {
-        word: token.surface, reading: token.reading === '*' ? '' : hiragana(token.reading), sentence,
-        translationSources, selectedText: token.surface, sentenceRange, sentenceOffset: offset, sourceURL: doc.location.href, sourceTitle: doc.title
+        word: token.surface, reading: token.reading === '*' ? '' : hiragana(token.reading),
+        ...wordExample(current, token), sourceURL: doc.location.href, sourceTitle: doc.title
       });
     }
     return true;
   }
   const keydown = event => {
-    if (!['Enter', ' '].includes(event.key) || !spans.includes(event.target)) return;
+    if (!['Enter', ' '].includes(event.key) || !spans.includes(event.target) || event.isComposing || event.defaultPrevented) return;
+    // A focused word must not swallow a configured reading shortcut such as Space.
+    if (shortcutAction(event, getSettings())) return;
     if (handleClick(event)) { event.preventDefault(); event.stopPropagation(); }
   };
   doc.addEventListener('keydown', keydown, true);
   return {
-    render, clear, handleClick,
+    render, clear, handleClick, stopVoice: popup.stopVoice,
     refresh() {
       const settings = getSettings();
       spans.forEach(span => {

@@ -5,6 +5,9 @@ export function createCoreTabs(ctx, { window, document }) {
   const paths = {
     chevron: '<path d="m8 10 4 4 4-4"/>', up: '<path d="m7 14 5-5 5 5"/>', down: '<path d="m7 10 5 5 5-5"/>',
     check: '<path d="m5 12 4 4L19 6"/>',
+    speaker: '<path d="M3 9h4l5-4v14l-5-4H3zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+    flame: '<path d="M12 22a8 8 0 0 1-8-8c0-3 1.4-5.3 3.4-7.3 0 2.5.6 3.7 1.5 4.5C12 8 12.4 4.8 12 2c5.1 3.3 8 7 8 12a8 8 0 0 1-8 8Z"/><path d="M9 19a3 3 0 0 0 6 0c0-1.7-1.1-3.4-3-5-1.3 2.5-3 3.1-3 5Z"/>',
+    waveform: '<path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4"/>',
     grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
     arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>', link: '<path d="M14 3h7v7m-1-6L10 14"/><path d="M10 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-5"/>',
     copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
@@ -14,7 +17,10 @@ export function createCoreTabs(ctx, { window, document }) {
   const svg = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.chevron}</svg>`;
   const hint = value => value ? `<p>${value}</p>` : '';
   const label = (key, name, description) => `<div class="setting-copy"><label for="core-${key}">${name}</label>${hint(description)}</div>`;
-  const toggle = (key, name, description = '') => `<div class="setting-row">${label(key, name, description)}<label class="switch"><input id="core-${key}" data-pref="${key}" type="checkbox" role="switch" aria-label="${name}"><span class="switch-track"></span></label></div>`;
+  const toggle = (key, name, description = '', icon = '') => `<div class="setting-row">
+    ${icon ? `<span class="service-logo" aria-hidden="true">${svg(icon)}</span>` : ''}${label(key, name, description)}
+    <label class="switch"><input id="core-${key}" data-pref="${key}" type="checkbox" role="switch" aria-label="${name}"><span class="switch-track"></span></label>
+  </div>`;
   const input = (key, name, description = '', attrs = '') => `<div class="setting-row core-field">${label(key, name, description)}<input class="core-input" id="core-${key}" data-pref="${key}" ${attrs || 'type="text"'} spellcheck="false"></div>`;
   const textarea = (key, name, description, placeholder, rows = 4) => `<div class="setting-row core-field">${label(key, name, description)}<textarea class="core-textarea" id="core-${key}" data-pref="${key}" rows="${rows}" placeholder="${e(placeholder)}" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div>`;
   const select = (key, name, options, description = '') => `<div class="setting-row core-select-row">${label(key, name, description)}<div class="select-wrap"><select id="core-${key}" data-pref="${key}">${options.map(item => { const [value, text] = Array.isArray(item) ? item : [item, item]; return `<option value="${e(value)}">${e(text)}</option>`; }).join('')}</select>${svg('chevron')}</div></div>`;
@@ -37,6 +43,8 @@ export function createCoreTabs(ctx, { window, document }) {
     .core-ai-json { font-family: Consolas, 'SFMono-Regular', monospace; }
     .core-note { font-size: 10px; color: var(--muted); line-height: 1.8; margin: 12px 4px 0; }
     .core-note a { color: var(--ink); text-decoration-color: var(--line); text-underline-offset: 3px; }
+    #pane-speech .service-logo { width: 30px; height: 30px; flex: none; }
+    #pane-speech .service-logo svg { width: 18px; height: 18px; stroke-width: 1.8; }
     .core-select-row { flex-wrap: wrap; gap: 9px; padding: 12px 0; }
     .core-select-row .select-wrap { max-width: 100%; }
     .core-select-row select { max-width: 100%; }
@@ -149,23 +157,25 @@ export function createCoreTabs(ctx, { window, document }) {
     id: 'speech', name: '语音', icon: 'speech',
     html: `
       <div class="settings-group glass">
+        ${toggle('readOnSelect', '点击例句时朗读例句', '选中段落时朗读整段')}
+        ${toggle('readOnWord', '点击分词时朗读分词', '按原文中的词形朗读')}
         ${toggle('splitSpeech', '朗读段落时先切成句子', '按句播放，跟随阅读的节奏')}
         ${input('readingInterval', '自动朗读间隔', '每句话之间的停顿时间，单位：毫秒', 'type="number" min="0" max="60000" step="10"')}
       </div>
-      ${group('系统语音', '使用设备上的声音', `
-        ${toggle('useWindowsTTS', '启用系统语音', '语音服务一次启用一个')}
+      <div class="settings-group glass">
+        ${toggle('useWindowsTTS', '启用系统语音', '语音服务一次启用一个', 'speaker')}
         ${select('winVoice', '系统声音', systemVoices)}
         ${range('rate', '语速', .1, 2, .1, '', '倍')}
         ${range('pitch', '音调', 0, 2, .1)}
-      `)}
-      ${group('火山语音', '多语言在线语音', `
-        ${toggle('useHuoshTTS', '启用火山语音', '日语、英语、中文等多种音色')}
+      </div>
+      <div class="settings-group glass">
+        ${toggle('useHuoshTTS', '启用火山语音', '日语、英语、中文等多种音色', 'flame')}
         ${select('huoshVoice', '声音', huoshVoices)}
         ${range('huoshRate', '播放速度', .5, 2, .1, '', '倍')}
         ${permission('huosh', '火山语音')}
-      `)}
-      ${group('VITS', '本地语音合成', `
-        ${toggle('useVITS', '启用 VITS', '连接本地运行的语音服务')}
+      </div>
+      <div class="settings-group glass">
+        ${toggle('useVITS', '启用 VITS', '连接本地运行的语音服务', 'waveform')}
         ${input('vitsAPI', '服务地址', '', 'type="url" placeholder="http://127.0.0.1:23456"')}
         ${select('vitsVoice', '声线（id）', [[0, '0 · 点击刷新声音列表']])}
         <div class="core-inline-action"><span>声音列表</span>${button(`${svg('refresh')} 刷新声音列表`, 'data-refresh-vits')}</div>
@@ -179,7 +189,7 @@ export function createCoreTabs(ctx, { window, document }) {
           ${note('text 参数可留空，播放时会自动替换或补上当前选中的文本。')}
         </details>
         ${permission('vits', 'VITS')}
-      `)}
+      </div>
       ${note('<a href="https://github.com/raindrop213/LunaTranslator-re/releases/tag/v0.0.3" target="_blank" rel="noopener noreferrer">下载 VITS 整合包 ↗</a>，解压后运行 start.bat，待服务地址出现即可使用。')}
     `,
     init(root) {
@@ -348,14 +358,14 @@ export function createCoreTabs(ctx, { window, document }) {
       <div class="core-help-brand glass">
         <span class="core-help-brand-icon glass">${ctx.icon ? `<img src="${e(ctx.icon)}" alt="" draggable="false">` : svg('book')}</span>
         <div class="core-help-brand-copy"><strong>AnonTranslator</strong><p>构建最灵活通用的学习环境</p></div>
-        <span class="core-help-version">v2.0.1</span>
+        <span class="core-help-version">v2.0.2</span>
       </div>
       ${group('快速开始', '四步熟悉阅读工具', `
         <div class="core-help-list">
           <details class="core-details" open><summary><i class="core-help-step">01</i><span>选择句子与段落</span>${svg('chevron')}</summary><p>打开阅读工具后，<strong>左键点击句子，右键点击段落</strong>。启用复制时，选中的文本会自动复制；鼠标操作可在「键位」中对调。</p></details>
-          <details class="core-details"><summary><i class="core-help-step">02</i><span>朗读与翻译</span>${svg('chevron')}</summary><p>在「语音」中启用一个声音，在「翻译」中选择服务与语言。默认使用 <kbd>Space</kbd> 开始或暂停自动阅读。</p></details>
+          <details class="core-details"><summary><i class="core-help-step">02</i><span>朗读与翻译</span>${svg('chevron')}</summary><p>在「语音」中启用一个声音，分别设置点击例句和分词时是否朗读。在「翻译」中选择服务与语言。默认按 <kbd>3</kbd> 重读当前选择，按 <kbd>Space</kbd> 开始或暂停自动阅读。</p></details>
           <details class="core-details"><summary><i class="core-help-step">03</i><span>查词与振假名</span>${svg('chevron')}</summary><p>在「词典」中安装分词数据并启用查词，即可分词着色、显示振假名。点击词语查看词典释义。</p></details>
-          <details class="core-details"><summary><i class="core-help-step">04</i><span>保存到 Anki</span>${svg('chevron')}</summary><p>安装 <a href="https://apps.ankiweb.net/" target="_blank" rel="noopener noreferrer">Anki</a> 与 <a href="https://ankiweb.net/shared/info/2055492159" target="_blank" rel="noopener noreferrer">AnkiConnect</a>，保持 Anki 运行。在「Anki」中设置连接与卡组后，即可从查词窗保存单词和例句。</p></details>
+          <details class="core-details"><summary><i class="core-help-step">04</i><span>保存到 Anki</span>${svg('chevron')}</summary><p>安装 <a href="https://apps.ankiweb.net/" target="_blank" rel="noopener noreferrer">Anki</a> 与 <a href="https://ankiweb.net/shared/info/2055492159" target="_blank" rel="noopener noreferrer">AnkiConnect</a>，保持 Anki 运行。在「Anki」中设置连接与卡组后，即可从查词窗保存单词和例句。选中段落时，例句和翻译覆盖整段。选中句子时，只使用该句。</p></details>
         </div>
       `)}
       ${group('常见问题', '', `

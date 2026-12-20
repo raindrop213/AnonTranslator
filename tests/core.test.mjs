@@ -7,6 +7,8 @@ import { ankiPreviewFields, ankiPreviewDocument, ankiPreviewSpeech } from '../sr
 import { createAnkiTabs } from '../src/settings/anki-tab.js';
 import { createSpeaker } from '../src/services/speech.js';
 import { createAnkiService } from '../src/services/anki.js';
+import { wordExample } from '../src/reader/words.js';
+import { sentenceMarkup } from '../src/reader/anki-panel.js';
 import { buildDictionarySearchURL, placeDictionaryPopup } from '../src/reader/dictionary-layout.js';
 import { hiragana, readingParts } from '../src/reader/word-reading.js';
 import { cachedTranslation, cancelTranslation } from '../src/services/translate.js';
@@ -450,6 +452,64 @@ test('service addresses require explicit HTTP URLs and reject credentials or uni
   assert.equal(normalizeSetting('vitsCustomAPI', 'https://speech.example/voice?id=2&lang=ja'),
     'https://speech.example/voice?id=2&lang=ja');
   assert.throws(() => normalizeSetting('vitsCustomAPI', 'https://user:password@speech.example/voice'));
+});
+
+test('manual speech uses the selected service and voice even with both click triggers disabled', async () => {
+  const settings = normalizeSettings({ useWindowsTTS: true, readOnSelect: false, readOnWord: false, winVoice: 5, rate: 1.25, pitch: 0.8 });
+  const spoken = [], voices = [{ lang: 'en-US' }, { lang: 'ja-JP' }];
+  const previousWindow = globalThis.window, previousUtterance = globalThis.SpeechSynthesisUtterance;
+  globalThis.window = { speechSynthesis: {
+    getVoices: () => voices, cancel() {}, speak(utterance) { spoken.push(utterance); utterance.onend(); }
+  } };
+  globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  const requests = [];
+  const speaker = createSpeaker({
+    async send(message) { requests.push(message); return { audio: 'YXVkaW8=', mime: 'audio/wav' }; },
+    async playAudio() {}, async stopAudio() {}
+  });
+  try {
+    await speaker.speak('猫がいる。', settings);
+    await speaker.speak('猫がいる。犬もいる。', { ...settings, winVoice: 0 });
+    for (const key of ['useVITS', 'useHuoshTTS']) {
+      await speaker.speak('猫がいる。', normalizeSettings({ [key]: true, readOnSelect: false, readOnWord: false }));
+    }
+    assert.deepEqual(requests.map(m => m.action), ['vits_audio', 'huosh_audio']);
+    assert.deepEqual(spoken.map(u => [u.text, u.voice, u.rate, u.pitch]), [
+      ['猫がいる。', voices[1], 1.25, 0.8], ['猫がいる。犬もいる。', voices[0], 1.25, 0.8]
+    ]);
+  } finally {
+    speaker.destroy();
+    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
+    if (previousUtterance === undefined) delete globalThis.SpeechSynthesisUtterance; else globalThis.SpeechSynthesisUtterance = previousUtterance;
+  }
+});
+
+test('Anki examples, word emphasis and translations follow the active paragraph or sentence', () => {
+  const box = (type, translation) => ({
+    matches: selector => selector === '.at-' + type + '-translation',
+    querySelectorAll: selector => {
+      assert.equal(selector, '.at-translation-row[data-translated="true"]');
+      return [{ dataset: { provider: 'youdao' }, textContent: translation }];
+    }
+  });
+  const paragraph = { querySelector: selector => {
+    assert.equal(selector, ':scope > .at-paragraph-translation');
+    return box('paragraph', '有猫。\n猫在睡觉。');
+  } };
+  const text = '　猫がいる。\n猫が寝る。  ', start = text.lastIndexOf('猫');
+  const example = wordExample({ paragraph, group: null, text }, { surface: '猫', start, end: start + 1 });
+  assert.equal(example.sentenceOffset, 1);
+  assert.equal(sentenceMarkup(example), '猫がいる。\n<b>猫</b>が寝る。');
+  assert.equal(plainText(sentenceMarkup(example)), text.trim());
+  assert.deepEqual(example.translationSources, { youdao: '有猫。\n猫在睡觉。' });
+
+  const group = { fragments: [{}, { nextElementSibling: box('sentence', '猫在睡觉。') }] };
+  const selection = { paragraph, group, text: '猫が寝る。' }, token = { surface: '猫', start: 0, end: 1 };
+  const single = wordExample(selection, token);
+  assert.equal(sentenceMarkup(single), '<b>猫</b>が寝る。');
+  assert.deepEqual(single.translationSources, { youdao: '猫在睡觉。' });
+  group.fragments.at(-1).nextElementSibling = box('paragraph', '有猫。\n猫在睡觉。');
+  assert.deepEqual(wordExample(selection, token).translationSources, {});
 });
 
 test('Anki fields preserve editable HTML while plain fields and speech text are handled safely', () => {

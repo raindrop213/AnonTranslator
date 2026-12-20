@@ -66,6 +66,55 @@ test('fresh installs and legacy global switches leave websites off without creat
   }
 });
 
+test('voice selection persists independently of both reading triggers across reloads and tabs', async t => {
+  const storage = memory(), page = await visit(t, storage);
+  const choices = store => ['useWindowsTTS', 'useHuoshTTS', 'useVITS'].filter(key => store.values[key]);
+  const triggers = store => [store.values.readOnSelect, store.values.readOnWord];
+  assert.deepEqual(choices(page.store), []);
+  assert.deepEqual(triggers(page.store), [false, false]);
+  await page.store.set('useHuoshTTS', true);
+  const other = await visit(t, storage);
+  assert.deepEqual(choices(other.store), ['useHuoshTTS']);
+  assert.deepEqual(triggers(other.store), [false, false]);
+  await page.store.set('readOnWord', true);
+  await page.store.set('useVITS', true);
+  assert.deepEqual(choices(other.store), ['useVITS']);
+  assert.deepEqual(triggers(other.store), [false, true]);
+  await other.store.set('readOnSelect', true);
+  assert.deepEqual(triggers(page.store), [true, true]);
+  await page.store.set('readOnWord', false);
+  assert.deepEqual(triggers(other.store), [true, false]);
+  await page.store.set('readOnSelect', false);
+  const fresh = await visit(t, storage);
+  assert.deepEqual(choices(fresh.store), ['useVITS']);
+  assert.deepEqual(triggers(fresh.store), [false, false]);
+  await fresh.store.set('readOnWord', true);
+  await fresh.store.set('useVITS', false);
+  assert.deepEqual(choices(page.store), []);
+  assert.deepEqual(triggers(page.store), [false, true]);
+  const muted = await visit(t, storage);
+  assert.deepEqual(choices(muted.store), []);
+  assert.deepEqual(triggers(muted.store), [false, true]);
+});
+
+test('existing speech choices retain their click behavior without opting in to word playback', async t => {
+  for (const key of ['useWindowsTTS', 'useHuoshTTS', 'useVITS']) {
+    const storage = memory({ [key]: true });
+    const { store } = await visit(t, storage);
+    assert.equal(store.values[key], true);
+    assert.equal(store.values.readOnSelect, true);
+    assert.equal(store.values.readOnWord, false);
+    await store.set('readOnSelect', false);
+    const reload = await visit(t, storage);
+    assert.equal(reload.store.values.readOnSelect, false);
+    assert.equal(reload.store.values[key], true);
+  }
+  const muted = normalizeSettings({ useWindowsTTS: false, useVITS: false, useHuoshTTS: false });
+  assert.equal(muted.readOnSelect, false);
+  assert.equal(muted.readOnWord, false);
+  assert.equal(muted.useWindowsTTS, false);
+});
+
 test('upgrading removes retired preferences after preserving current choices and panel appearance', async t => {
   assert.deepEqual(normalizeSettings({ ankiTranslationService: 'youdao' }).ankiTranslationServices, ['youdao']);
   assert.deepEqual(normalizeSettings({ ankiTranslationService: 'none' }).ankiTranslationServices, []);
@@ -153,7 +202,7 @@ test('closing removes the website record and floating UI, and refresh remains of
 test('reset restores preferences without closing the current settings panel or enabling a closed site', async t => {
   const storage = memory(), page = await visit(t, storage);
   await page.ui.open();
-  for (const [key, value] of Object.entries({ panelBlur: 13, panelTransparency: 25, google: true, useVITS: true,
+  for (const [key, value] of Object.entries({ panelBlur: 13, panelTransparency: 25, google: true, useVITS: true, readOnSelect: true, readOnWord: true,
     ai: true, aiAPIKey: 'test-only-key', aiPrompt: 'Translate {{text}}', aiStream: true,
     ankiEnabled: true, ankiFront: '<b>{{Word}}</b>', ankiTranslationServices: [],
     sentenceColor: '#123456', posGlass: false, posOpacity: 0, nightPosOpacity: 0,

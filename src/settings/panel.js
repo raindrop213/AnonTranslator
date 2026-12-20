@@ -1,4 +1,4 @@
-import { defaults, settingOptions, huoshanVoices, shortcutActions, normalizeSetting, validateShortcuts } from './settings.js';
+import { defaults, settingOptions, huoshanVoices, shortcutActions, normalizeSetting, settingPatch, validateShortcuts } from './settings.js';
 import { mountDictionaryTab } from './dictionary-tab.js';
 import { createCoreTabs } from './core-tabs.js';
 import { createAnkiTabs } from './anki-tab.js';
@@ -15,7 +15,7 @@ export function mountSettingsPanel(env, store, platform) {
   let writes = Promise.resolve();
   let serviceRevision = 0;
   const pending = new Map();
-  const pendingValues = () => Object.fromEntries([...pending].map(([key, draft]) => [key, draft.value]));
+  const pendingValues = () => Object.assign({}, ...pending.values());
   const controls = () => $$('[data-pref]');
   function notify(message) {
     clearTimeout(toastTimer); $('#toast').textContent = message; $('#toast').classList.add('show');
@@ -51,11 +51,9 @@ export function mountSettingsPanel(env, store, platform) {
   function set(key, value, message) {
     const normalized = normalizeSetting(key, value);
     validateShortcuts({ ...values, [key]: normalized });
-    const draft = { value: normalized };
-    values = { ...values, [key]: normalized }; pending.set(key, draft);
-    if (['useWindowsTTS', 'useVITS', 'useHuoshTTS'].includes(key) && normalized) {
-      for (const other of ['useWindowsTTS', 'useVITS', 'useHuoshTTS']) if (other !== key) values[other] = false;
-    }
+    const draft = settingPatch(key, normalized);
+    for (const name of Object.keys(draft)) pending.delete(name);
+    values = { ...values, ...draft }; pending.set(key, draft);
     refresh();
     const operation = writes.catch(() => {}).then(() => store.set(key, normalized));
     writes = operation;
