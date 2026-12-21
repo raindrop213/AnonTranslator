@@ -2,6 +2,8 @@ import { defaultAnkiFront, defaultAnkiBack, defaultAnkiCSS } from '../services/a
 import { legacyAnkiTemplates } from './legacy-anki-templates.js';
 import { siteIdentity } from './site-access.js';
 import { aiDefaults, aiEndpoint, parseAIJSON, legacyAIPrompts } from '../services/ai.js';
+import { defaultPalette, originalPalette, paletteFor, posGroups, nightKey, wordPalettes } from './word-palettes.js';
+export { posGroups };
 
 export const defaults = {
   "pluginSwitch": false,
@@ -105,25 +107,16 @@ export const defaults = {
   "sentenceColor": "#dde49a",
   "nightSentenceColor": "#49522e",
   "posGlass": true,
+  "posRadius": 22,
+  "posUnderline": false,
+  "posUnderlineByPos": false,
   "posUniformColor": false,
   "posUniformColorValue": "#ededed",
   "nightPosUniformColorValue": "#1f2729",
   "posOpacity": 100,
   "nightPosOpacity": 75,
-  "posNounColor": "#e0aa52",
-  "posVerbColor": "#b9799c",
-  "posAdjectiveColor": "#d5815d",
-  "posAdverbColor": "#cd6a65",
-  "posParticleColor": "#b4b67c",
-  "posAuxiliaryColor": "#b88f7a",
-  "posOtherColor": "#bba277",
-  "nightPosNounColor": "#825917",
-  "nightPosVerbColor": "#64354f",
-  "nightPosAdjectiveColor": "#7a3a1f",
-  "nightPosAdverbColor": "#742925",
-  "nightPosParticleColor": "#606237",
-  "nightPosAuxiliaryColor": "#634536",
-  "nightPosOtherColor": "#665333"
+  "posPalette": defaultPalette.id,
+  ...defaultPalette.colors
 };
 
 export const huoshanVoices = [
@@ -205,6 +198,8 @@ const speechSwitches = ['useWindowsTTS', 'useVITS', 'useHuoshTTS'];
 export const speechEnabled = settings => speechSwitches.some(key => settings[key]);
 
 export function settingPatch(key, value) {
+  // Selecting the same palette again resets manual edits in both themes.
+  if (key === 'posPalette') return { posPalette: value, ...paletteFor(value).colors, posUniformColor: false };
   if (!speechSwitches.includes(key) || !value) return { [key]: value };
   return { ...Object.fromEntries(speechSwitches.filter(other => other !== key).map(other => [other, false])), [key]: true };
 }
@@ -216,6 +211,7 @@ const numericRules = {
   panelTransparency: [0, 100, true], panelBlur: [0, 20, true], dockedIconOpacity: [0, 100, true],
   readingInterval: [0, 60000, true],
   posOpacity: [0, 100, true], nightPosOpacity: [0, 100, true],
+  posRadius: [0, 50, true],
   dictionaryPopupTransparency: [0, 100, true], dictionaryPopupBlur: [0, 20, true],
   dictionaryPopupWidth: [220, 1600], dictionaryPopupHeight: [160, 1600],
   ankiSplit: [0.2, 0.8],
@@ -224,6 +220,7 @@ const numericRules = {
   noise: [0, 2], noisew: [0, 2], max: [1, 10000, true]
 };
 const settingOptions = {
+  posPalette: wordPalettes.map(item => item.id),
   panelBackgroundFit: ['cover', 'contain'],
   dictionaryPopupBackgroundFit: ['cover', 'contain'],
   settingsTab: ['复制', '语音', '翻译', '词典', 'Anki', '外观', '键位', '帮助'],
@@ -346,6 +343,7 @@ function normalizeSetting(key, value) {
 
 function normalizeSettings(saved = {}) {
   const result = { ...defaults, ankiTranslationServices: [...defaults.ankiTranslationServices], translationOrder: [...defaults.translationOrder], dictionaryOrder: [...defaults.dictionaryOrder] };
+  if (saved.posPalette !== defaultPalette.id) Object.assign(result, paletteFor(saved.posPalette).colors);
   for (const key of Object.keys(result)) {
     if (saved[key] === undefined) continue;
     try {
@@ -382,24 +380,14 @@ export function serviceOrder(settings, key) {
 // Keep existing setting keys as the day palette for storage compatibility.
 export const colorsFor = settings => Object.fromEntries(['googleColor', 'youdaoColor', 'aiColor', 'sentenceColor'].map(key => [key, settings[settings.nightMode ? 'night' + key[0].toUpperCase() + key.slice(1) : key]]));
 
-export const posGroups = [
-  { key: 'posNounColor', label: '名词', pos: ['名詞', '代名詞'] },
-  { key: 'posVerbColor', label: '动词', pos: ['動詞'] },
-  { key: 'posAdjectiveColor', label: '形容词', pos: ['形容詞', '形容動詞'] },
-  { key: 'posAdverbColor', label: '副词 / 连体词', pos: ['副詞', '連体詞'] },
-  { key: 'posParticleColor', label: '助词', pos: ['助詞'] },
-  { key: 'posAuxiliaryColor', label: '助动词', pos: ['助動詞'] },
-  { key: 'posOtherColor', label: '其他', pos: [] }
-];
-
-export function wordColorFor(settings, pos) {
+export function wordColorFor(settings, pos, uniform = settings.posUniformColor) {
   if (pos === '記号') return 'transparent';
-  if (settings.posUniformColor) {
+  if (uniform) {
     const key = settings.nightMode ? 'nightPosUniformColorValue' : 'posUniformColorValue';
     return settings[key] || defaults[key];
   }
   const key = posGroups.find(group => group.pos.includes(pos))?.key || 'posOtherColor';
-  const paletteKey = settings.nightMode ? 'night' + key[0].toUpperCase() + key.slice(1) : key;
+  const paletteKey = settings.nightMode ? nightKey(key) : key;
   return settings[paletteKey] || defaults[paletteKey];
 }
 
@@ -441,8 +429,25 @@ export function createSettingsStore(platform, { siteURL = platform.siteURL ?? gl
         else pending.push(patch);
       });
       const saved = await platform.getSettings();
+      // Older installs may store only the colors the reader edited. Keep the
+      // original base for those edits and upgrade untouched defaults together.
+      const paletteMigration = {};
+      if (saved.posPalette === undefined) {
+        const entries = Object.entries(originalPalette.colors).filter(([key]) => saved[key] !== undefined);
+        if (entries.length) {
+          const customized = entries.some(([key, color]) => String(saved[key]).toLowerCase() !== color);
+          if (customized) paletteMigration.posPalette = originalPalette.id;
+          else Object.assign(paletteMigration, { posPalette: defaultPalette.id }, defaultPalette.colors);
+        }
+      }
+      if ((saved.posPalette ?? paletteMigration.posPalette) === originalPalette.id) {
+        const amber = paletteFor(originalPalette.id);
+        for (const { key } of posGroups) {
+          if (String(saved[key]).toLowerCase() === originalPalette.colors[key]) paletteMigration[key] = amber.colors[key];
+        }
+      }
       siteEnabled = Boolean(site.key && saved[site.key] === true);
-      values = normalizeSettings({ ...saved, pluginSwitch: siteEnabled });
+      values = normalizeSettings({ ...saved, ...paletteMigration, pluginSwitch: siteEnabled });
       loaded = true;
       for (const patch of pending) publish(patch);
       // Persist migrated choices once so later reader voice changes cannot
@@ -455,6 +460,7 @@ export function createSettingsStore(platform, { siteURL = platform.siteURL ?? gl
       if (legacyAIPrompts.includes(saved.aiPrompt)) migrated.aiPrompt = values.aiPrompt;
       if (saved.ankiTranslationServices === undefined && ['google', 'youdao', 'ai', 'none'].includes(saved.ankiTranslationService)) migrated.ankiTranslationServices = values.ankiTranslationServices;
       if (saved.nightPosOpacity === undefined && saved.posOpacity !== undefined) migrated.nightPosOpacity = values.nightPosOpacity;
+      Object.assign(migrated, paletteMigration);
       if (Object.keys(migrated).length) await platform.setSettings(migrated);
       const retired = [...retiredSettingKeys, 'pluginSwitch'].filter(key => saved[key] !== undefined);
       if (retired.length) await platform.removeSettings(retired);
@@ -475,6 +481,7 @@ export function createSettingsStore(platform, { siteURL = platform.siteURL ?? gl
       }
       if (key === 'ankiTranslationServices') normalized = values.translationOrder.filter(service => normalized.includes(service));
       const patch = settingPatch(key, normalized);
+      if (Object.hasOwn(defaultPalette.colors, key)) patch.posPalette = values.posPalette;
       // A first service choice must not look like a legacy opt-in on reload.
       if (speechSwitches.includes(key)) patch.readOnSelect = values.readOnSelect;
       validateShortcuts({ ...values, ...patch });

@@ -25,6 +25,12 @@ export function mountSelects(env) {
 
   const optionDisabled = option => option.disabled || (option.parentElement.tagName === 'OPTGROUP' && option.parentElement.disabled);
   const textFor = option => option.label || option.textContent || '';
+  function showSwatches(element, option) {
+    if (!option?.dataset.swatches) return;
+    element.classList.add('has-swatches');
+    element.style.setProperty('--swatches', option.dataset.swatches);
+    element.style.setProperty('--night-swatches', option.dataset.nightSwatches);
+  }
   const nameFor = select => select.getAttribute('aria-label') ||
     (select.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ').trim() ||
     Array.from(select.labels || []).map(label => label.textContent.trim()).join(' ') || '选择设置';
@@ -58,10 +64,12 @@ export function mountSelects(env) {
     popup.style.width = width + 'px';
     const below = Math.max(0, window.innerHeight - rect.bottom - 20);
     const above = Math.max(0, rect.top - 20);
-    const desired = Math.min(320, list.scrollHeight + (search.hidden ? 0 : 44) + 12);
-    const upwards = below < Math.min(desired, 180) && above > below;
+    const swatches = active.value.classList.contains('has-swatches');
+    const overhead = (search.hidden ? 0 : 44) + 14;
+    const desired = list.scrollHeight + overhead;
+    const upwards = below < (swatches ? desired : Math.min(desired, 180)) && above > below;
     const available = Math.max(44, upwards ? above : below);
-    list.style.maxHeight = Math.max(32, Math.min(304, available - (search.hidden ? 0 : 44) - 12)) + 'px';
+    list.style.maxHeight = Math.max(32, Math.min(swatches ? list.scrollHeight : 304, available - overhead)) + 'px';
     const height = popup.getBoundingClientRect().height;
     popup.style.left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.right - width)) + 'px';
     popup.style.top = Math.max(12, Math.min(window.innerHeight - height - 12, upwards ? rect.top - height - 7 : rect.bottom + 7)) + 'px';
@@ -105,6 +113,7 @@ export function mountSelects(env) {
       row.dataset.optionIndex = String(option.index);
       const label = document.createElement('span');
       label.className = 'glass-select-option-label'; label.textContent = textFor(option);
+      showSwatches(label, option);
       const check = document.createElement('span');
       check.className = 'glass-select-check'; check.setAttribute('aria-hidden', 'true'); check.textContent = '✓';
       row.append(label, check); fragment.append(row);
@@ -127,6 +136,7 @@ export function mountSelects(env) {
     const selected = select.options[select.selectedIndex];
     const text = selected ? textFor(selected) : '请选择';
     if (entry.value.textContent !== text) entry.value.textContent = text;
+    showSwatches(entry.value, selected);
     entry.button.title = text;
     entry.button.setAttribute('aria-label', name);
     entry.button.disabled = select.disabled;

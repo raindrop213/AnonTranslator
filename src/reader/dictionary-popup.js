@@ -29,9 +29,12 @@ const popupCSS = `
   :host([data-night]) .popup{color:#e2e7ed;background:#252a31}:host([data-night]) button:hover{background:#51312e}:host([data-night]) .tabs button[aria-selected=true]{color:#e99c91;border-bottom-color:#e99c91}:host([data-night]) button:focus-visible{outline-color:#e99c91}:host([data-night]) .query-row{border-bottom-color:#654743}:host([data-night]) input:focus{background:#352b2b;box-shadow:inset 0 0 0 1px color-mix(in srgb,#e99c91 30%,transparent)}
   ${ankiWorkspaceCSS}
   :host([data-glass]) .popup{--at-popup-base-rgb:240,240,240;--at-popup-highlight:linear-gradient(140deg,rgba(255,255,255,.6),rgba(255,255,255,0) 30%,rgba(255,255,255,0) 70%,rgba(255,255,255,.3));background:var(--at-popup-highlight),rgba(var(--at-popup-base-rgb),var(--at-popup-alpha,.18));border:0 solid rgb(54,51,56);border-radius:0;box-shadow:inset 1px 1px 1px rgba(255,255,255,.85),inset -1px -1px 1px rgba(60,60,60,.25),0 5px 22px rgba(0,0,0,.13);-webkit-backdrop-filter:blur(var(--at-popup-blur,8px)) saturate(1.1);backdrop-filter:blur(var(--at-popup-blur,8px)) saturate(1.1);--at-anki-editor-bg:transparent;--at-anki-image-surface:transparent}
-  :host([data-glass]) iframe{background:transparent;color-scheme:light}
-  :host([data-glass][data-night]) .popup{--at-popup-base-rgb:35,27,40;--at-popup-highlight:linear-gradient(140deg,rgba(146,140,151,.6),rgba(255,255,255,0) 30%,rgba(255,255,255,0) 70%,rgba(146,140,151,.3));background:var(--at-popup-highlight),rgba(var(--at-popup-base-rgb),var(--at-popup-alpha,.18));border:0 solid rgb(237,234,240);border-radius:0;box-shadow:inset 1px 1px 1px rgba(255,255,255,.25),inset -1px -1px 1px rgba(0,0,0,.25),2px 5px 22px rgba(0,0,0,.3);--at-anki-image-surface:transparent}
-  :host([data-glass][data-night]) iframe{color-scheme:dark}
+  :host([data-night]){color-scheme:dark}
+  :host([data-night]) .source,:host([data-night]) .status{color:#b2bdca}
+  :host([data-night]) .status.error{color:#e99c91}
+  :host([data-night]) iframe{background:#252a31;color-scheme:dark}
+  :host([data-glass]) iframe{background:transparent}
+  :host([data-glass][data-night]) .popup{--at-popup-base-rgb:32,32,32;--at-popup-highlight:linear-gradient(140deg,rgba(144,144,144,.34),rgba(255,255,255,0) 30%,rgba(255,255,255,0) 70%,rgba(144,144,144,.18));background:var(--at-popup-highlight),rgba(var(--at-popup-base-rgb),var(--at-popup-alpha,.18));border:0 solid rgb(236,236,236);border-radius:0;box-shadow:inset 1px 1px 1px rgba(255,255,255,.15),inset -1px -1px 1px rgba(0,0,0,.25),2px 5px 22px rgba(0,0,0,.3);--at-anki-image-surface:transparent}
   :host([data-background]) .popup,:host([data-background][data-night]) .popup{background:transparent;--at-anki-editor-bg:transparent;--at-anki-image-surface:transparent}
   :host([data-background][data-glass]) .popup:after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;background:var(--at-popup-highlight)}
   :host([data-background]) iframe{background:transparent}
@@ -97,6 +100,7 @@ export function createDictionaryPopup(platform, getSettings, sourceDoc, { show =
     const settings = getSettings(), night = !!settings.nightMode, glass = settings.dictionaryPopupGlass !== false;
     const image = /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/=]+$/i.test(settings.dictionaryPopupBackground || '') ? settings.dictionaryPopupBackground : '';
     host.toggleAttribute('data-night', night); host.toggleAttribute('data-glass', glass);
+    view.syncWindowTheme();
     host.toggleAttribute('data-background', !!image);
     const alpha = String(1 - clamp(settings.dictionaryPopupTransparency ?? defaults.dictionaryPopupTransparency, 0, 100) / 100);
     host.style.setProperty('--at-popup-alpha', image ? '0' : alpha);

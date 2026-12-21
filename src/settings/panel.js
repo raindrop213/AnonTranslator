@@ -68,6 +68,7 @@ export function mountSettingsPanel(env, store, platform) {
     return normalized;
   }
   const ctx = { defaults, options: settingOptions, voices: huoshanVoices, shortcuts: shortcutActions,
+    get values() { return values; },
     icon: env.icon, get: key => values[key], set, notify, dialog, escape, flush: () => writes };
   env.preferences = { get: ctx.get, set(key, value) { set(key, value); return writes; } };
 

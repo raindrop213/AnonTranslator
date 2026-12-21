@@ -68,6 +68,14 @@ export function createDictionaryView(platform, getSettings, host, { show = () =>
     }
     reclaim(entry); return true;
   }
+  function syncWindowTheme() {
+    if (!native || native.window.closed) return;
+    // Glass and translucent images need a themed canvas behind them in about:blank.
+    const root = native.window.document.documentElement;
+    const night = getSettings().nightMode;
+    root.style.colorScheme = night ? 'dark' : 'light';
+    root.style.backgroundColor = night ? '#191919' : '#ffffff';
+  }
   function openWindow() {
     const settings = getSettings();
     const width = clamp(settings.dictionaryPopupWidth || 424, 220, 1600), height = clamp(settings.dictionaryPopupHeight || 470, 160, 1600);
@@ -80,6 +88,7 @@ export function createDictionaryView(platform, getSettings, host, { show = () =>
       if (!other) { show('窗口未能打开，请允许当前网站弹出窗口后重试'); return false; }
       const entry = { window: other, closed: () => windowClosed(entry) }; native = entry;
       other.document.documentElement.setAttribute('data-at-ui', '');
+      syncWindowTheme();
       move(other.document); bind(entry, true); return true;
     } catch (error) {
       if (release()) display(kind);
@@ -100,6 +109,7 @@ export function createDictionaryView(platform, getSettings, host, { show = () =>
     get kind() { return kind; },
     get window() { return native?.window || null; },
     get independent() { return kind === 'window' || kind === 'sheet'; },
+    syncWindowTheme,
     show(mode) {
       // A narrow viewport can come from desktop resizing or zooming. Choose
       // the touch presentation by the primary pointer, not the page width.

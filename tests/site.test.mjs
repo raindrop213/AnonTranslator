@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSettingsStore, defaults, normalizeSettings, retiredSettingKeys } from '../src/settings/settings.js';
+import { defaultPalette, originalPalette, wordPalettes } from '../src/settings/word-palettes.js';
 import { migratePanelPreferences } from '../src/settings/material.js';
 import { createSiteUI } from '../src/platform/site-ui.js';
 
@@ -54,6 +55,78 @@ async function visit(t, storage, siteURL = 'https://novel.example/chapter/1', fa
   await ui.ready;
   return { store, ui, widgets, destroy };
 }
+
+test('word palette selection and reset apply both themes while preserving unrelated preferences', async t => {
+  const storage = memory({ posGlass: false, posOpacity: 0, nightPosOpacity: 35, posRadius: 0,
+    posUnderline: true, posUnderlineByPos: true, posUniformColor: true, sentenceColor: '#abcdef' });
+  const { store } = await visit(t, storage);
+  assert.equal(defaultPalette.name, '栗茶秋叶');
+  assert.equal(store.values.posPalette, defaultPalette.id);
+  assert.equal(store.values.posNounColor, '#f0d8ac');
+  const other = await visit(t, storage);
+  assert.equal(new Set(wordPalettes.map(item => item.id)).size, 11);
+  for (const { id, colors } of wordPalettes) {
+    await store.set('posPalette', id);
+    assert.equal(other.store.values.posUniformColor, false);
+    assert.equal(Object.keys(colors).length, 14);
+    for (const [key, value] of Object.entries(colors)) {
+      assert.match(value, /^#[a-f0-9]{6}$/);
+      assert.equal(other.store.values[key], value);
+    }
+  }
+  await store.set('posNounColor', '#123456');
+  await store.set('nightPosVerbColor', '#345678');
+  const fresh = await visit(t, storage);
+  assert.equal(fresh.store.values.posNounColor, '#123456');
+  await fresh.store.set('posPalette', fresh.store.values.posPalette);
+  const expected = wordPalettes.at(-1).colors;
+  assert.equal(store.values.posNounColor, expected.posNounColor);
+  assert.equal(store.values.nightPosVerbColor, expected.nightPosVerbColor);
+  assert.equal(store.values.sentenceColor, '#abcdef');
+  assert.equal(store.values.posOpacity, 0);
+  assert.equal(store.values.nightPosOpacity, 35);
+  assert.equal(store.values.posGlass, false);
+  assert.equal(store.values.posRadius, 0);
+  assert.equal(store.values.posUnderlineByPos, true);
+  await assert.rejects(store.set('posPalette', 'invalid'));
+  await assert.rejects(store.set('posRadius', 51));
+});
+
+test('amber at full day opacity matches the old 75% blend and keeps custom colors on upgrade', async t => {
+  const amber = wordPalettes.find(item => item.id === 'amber');
+  const storage = memory({ ...originalPalette.colors, posPalette: 'amber', posVerbColor: '#abcdef', nightPosNounColor: '#123456' });
+  const { store } = await visit(t, storage);
+  assert.equal(store.values.posOpacity, 100);
+  assert.equal(store.values.nightPosOpacity, 75);
+  assert.equal(storage.saved.posNounColor, '#e8bf7d');
+  assert.equal(store.values.posVerbColor, '#abcdef');
+  assert.equal(store.values.nightPosNounColor, '#123456');
+  await store.set('posPalette', 'amber');
+  for (const [key, value] of Object.entries(originalPalette.colors)) {
+    const expected = key.startsWith('night') ? value : value.replace(/[0-9a-f]{2}/g, hex =>
+      Math.round(parseInt(hex, 16) * 0.75 + 255 * 0.25).toString(16));
+    assert.equal(amber.colors[key], expected);
+    assert.equal(store.values[key], expected);
+  }
+});
+
+test('legacy default colors upgrade to chestnut and partial customizations retain their original base', async t => {
+  const { store } = await visit(t, memory(originalPalette.colors));
+  assert.equal(store.values.posPalette, defaultPalette.id);
+  assert.equal(store.values.nightPosVerbColor, defaultPalette.colors.nightPosVerbColor);
+  const legacy = memory({ posNounColor: '#abcd12' });
+  await visit(t, legacy);
+  const { store: upgraded } = await visit(t, legacy);
+  assert.equal(upgraded.values.posNounColor, '#abcd12');
+  assert.equal(upgraded.values.nightPosVerbColor, '#64354f');
+  assert.equal(upgraded.values.posPalette, originalPalette.id);
+  const fresh = memory();
+  const page = await visit(t, fresh);
+  await page.store.set('posVerbColor', '#fefefe');
+  const reload = await visit(t, fresh);
+  assert.equal(reload.store.values.posPalette, defaultPalette.id);
+  assert.equal(reload.store.values.posVerbColor, '#fefefe');
+});
 
 test('fresh installs and legacy global switches leave websites off without creating floating UI', async t => {
   for (const initial of [{}, { pluginSwitch: true }]) {

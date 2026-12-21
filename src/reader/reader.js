@@ -413,7 +413,7 @@ function createReader(platform, store, doc = document) {
       if (s.dictionaryEnabled && paragraph) void words.render(paragraph, mode === 'sentence' ? selectedSentence : null).catch(error => show(`分词失败：${error.message}`));
       else words.clear();
     }
-    else if (aiConfigChanged || Object.keys(patch).some(key => key.startsWith('dictionary') || key.startsWith('anki') || /^(night)?[Pp]os.*Color(?:Value)?$/.test(key) || key === 'posGlass' || key === 'nightMode' || key === 'translationOrder')) words.refresh();
+    else if (aiConfigChanged || Object.keys(patch).some(key => key.startsWith('dictionary') || key.startsWith('anki') || /^(night)?[Pp]os.*Color(?:Value)?$/.test(key) || ['posGlass', 'posRadius', 'posUnderline', 'posUnderlineByPos', 'nightMode', 'translationOrder'].includes(key))) words.refresh();
     if (paragraph && Object.keys(patch).some(key => providerNames.some(name => (name === 'ai' ? [name] : [name, `${name}From`, `${name}To`]).includes(key)) || ['symbolPairs', 'ignoreSymbolPairs'].includes(key))) translate(!aiConfigChanged);
   };
   const unsubscribe = store.subscribe(applySettings);
